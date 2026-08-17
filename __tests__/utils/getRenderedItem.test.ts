@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, mock } from "bun:test";
 import "../setup"; // Import global test setup
 import { Text } from "react-native";
 
+import { createContainerItemMetadata } from "../../src/core/containerItemMetadata";
 import type { StateContext } from "../../src/state/state";
 import type { InternalState } from "../../src/types.internal";
 import { getRenderedItem } from "../../src/utils/getRenderedItem";
@@ -374,6 +375,95 @@ describe("getRenderedItem", () => {
             const element = result!.renderedItem as React.ReactElement;
             expect(element.type).toBe("div");
             expect(element.props.children).toBe("Value: 0");
+        });
+    });
+
+    describe("container assignment metadata", () => {
+        it("renders the container's coherent previous assignment while a prepended data generation is pending", () => {
+            const previousData = Array.from({ length: 4 }, (_, index) => ({
+                id: `existing-${index}`,
+                name: `Existing ${index}`,
+            }));
+            const prependedData = Array.from({ length: 2 }, (_, index) => ({
+                id: `prepended-${index}`,
+                name: `Prepended ${index}`,
+            }));
+            const renderItem = mock((props: any) => props.item.id);
+            mockState.props.data = previousData;
+            mockState.props.renderItem = renderItem;
+            mockState.indexByKey = new Map(previousData.map((item, index) => [item.id, index]));
+            mockState.containerItemMetadata.set(
+                7,
+                createContainerItemMetadata(mockState, 1, previousData[1], "existing"),
+            );
+
+            mockState.dataChangeEpoch += 1;
+            mockState.props.data = [...prependedData, ...previousData];
+
+            const result = getRenderedItem(mockCtx, "existing-1", 7);
+
+            expect(result).toEqual({
+                index: 1,
+                item: previousData[1],
+                renderedItem: "existing-1",
+            });
+            expect(renderItem).toHaveBeenCalledWith({
+                data: previousData,
+                extraData: null,
+                index: 1,
+                item: previousData[1],
+                type: "existing",
+            });
+        });
+
+        it("uses refreshed container metadata after the new layout generation is synchronized", () => {
+            const previousData = Array.from({ length: 4 }, (_, index) => ({
+                id: `existing-${index}`,
+                name: `Existing ${index}`,
+            }));
+            const prependedData = Array.from({ length: 2 }, (_, index) => ({
+                id: `prepended-${index}`,
+                name: `Prepended ${index}`,
+            }));
+            const nextData = [...prependedData, ...previousData];
+            mockState.dataChangeEpoch = 1;
+            mockState.props.data = nextData;
+            mockState.indexByKey = new Map(previousData.map((item, index) => [item.id, index]));
+            mockState.containerItemMetadata.set(
+                7,
+                createContainerItemMetadata(mockState, 3, previousData[1], "existing"),
+            );
+
+            const result = getRenderedItem(mockCtx, "existing-1", 7);
+
+            expect(result?.index).toBe(3);
+            expect(result?.item).toBe(previousData[1]);
+        });
+
+        it("can render a current container assignment when the global key-index map is empty", () => {
+            const data = [{ id: "assigned", name: "Assigned" }];
+            mockState.props.data = data;
+            mockState.indexByKey.clear();
+            mockState.containerItemMetadata.set(4, createContainerItemMetadata(mockState, 0, data[0], "row"));
+
+            const result = getRenderedItem(mockCtx, "assigned", 4);
+
+            expect(result?.index).toBe(0);
+            expect(result?.item).toBe(data[0]);
+        });
+
+        it("uses current data for a non-structural replacement in the same data epoch", () => {
+            const previousData = [{ id: "stable", name: "Before" }];
+            const nextData = [{ id: "stable", name: "After" }];
+            mockState.props.data = previousData;
+            mockState.indexByKey = new Map([["stable", 0]]);
+            mockState.containerItemMetadata.set(2, createContainerItemMetadata(mockState, 0, previousData[0], "row"));
+            mockState.props.data = nextData;
+
+            const result = getRenderedItem(mockCtx, "stable", 2);
+
+            expect(result?.item).toBe(nextData[0]);
+            expect(result?.index).toBe(0);
         });
     });
 
